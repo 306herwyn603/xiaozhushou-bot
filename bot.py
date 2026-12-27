@@ -1,8 +1,10 @@
 """
-小助手通知機器人（跟 TradingView「🤖小助手 v7」同一套規則）
-每 15 分鐘執行一次：抓 15 分 K 和 4 小時 K → 照小助手規則重跑 → 有新的訊號就推播到 ntfy。
+小助手通知機器人「專屬版」（跟 TradingView「🤖小助手 專屬版」同一套規則）
+抓 15 分 K 和 4 小時 K → 照小助手規則重跑 → 有新的訊號就推播到 ntfy。
 
-通知格式：幣種｜價格｜多空｜時間
+專屬版規則（12 幣 8 個月回測：勝率 56%、含手續費約 +233U）：
+  進場：4 燈全亮 + 4 小時同向 + 碰 VWAP 收回 + RSI 沒過熱（多 <70、空 >30）+ 不在晚上 20–24 點
+  出場：止損至少 4 倍 ATR、止盈 1 倍、不保本、不看燈號反轉、不限時間（只等止盈或止損）
 """
 import json, os, sys, time, urllib.request, urllib.parse
 from datetime import datetime, timezone, timedelta
@@ -15,7 +17,10 @@ GMAIL_PASS = os.getenv("GMAIL_APP_PASSWORD", "").replace(" ", "")  # Gmail「應
 MAIL_TO    = os.getenv("MAIL_TO", "")            # 收件地址，不填就寄給自己
 RISK_U    = float(os.getenv("RISK_U", "2"))      # 每張最多賠幾 U
 SEND_PREP = os.getenv("SEND_PREP", "0") == "1"   # 設成 1：4 燈全亮時也先通知「準備」
-TP_R, MIN_ATR, MAX_BARS, NEAR_PCT, FEE_PCT = 1.5, 2.0, 8, 0.05, 0.07
+TP_R, MIN_ATR, MAX_BARS, NEAR_PCT, FEE_PCT = 1.0, 4.0, 10**9, 0.05, 0.07   # MAX_BARS 超大＝不做時間平倉
+USE_BE, FLIP_EXIT = False, False        # 專屬版：不保本、不看燈號反轉
+RSI_HI, RSI_LO = 70, 30                  # RSI 沒過熱才進場
+SKIP_HOURS = range(20, 24)               # 台灣時間晚上 20–24 點不進場（美國數據時段）
 MID_PCT, LOW_PCT = 0.6, 0.3
 STATE_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "state.json")
 TW = timezone(timedelta(hours=8))
@@ -112,6 +117,7 @@ def run(m15, h4):
     n = len(c)
     bull, bear = lights(h, l, c)
     A = atr(h, l, c)
+    R = rsi(c)
     # 4 小時燈號：只用已經收完的 4 小時 K
     H4 = 4 * 3600 * 1000
     hb, hr = lights([r[2] for r in h4], [r[3] for r in h4], [r[4] for r in h4])
@@ -143,10 +149,10 @@ def run(m15, h4):
             elif (h[i] >= pos["tp"]) if pos["dir"] == 1 else (l[i] <= pos["tp"]):
                 why = "止盈 🎉"; px = pos["tp"]; done = True
             else:
-                if not pos["be"] and ((h[i] >= pos["bep"]) if pos["dir"] == 1 else (l[i] <= pos["bep"])):
+                if USE_BE and not pos["be"] and ((h[i] >= pos["bep"]) if pos["dir"] == 1 else (l[i] <= pos["bep"])):
                     pos["be"] = True; pos["sl"] = pos["ent"]
                     events.append((close_t, "be", pos["dir"], pos["ent"], pos))
-                if (pos["dir"] == 1 and bear[i] >= 3) or (pos["dir"] == -1 and bull[i] >= 3):
+                if FLIP_EXIT and ((pos["dir"] == 1 and bear[i] >= 3) or (pos["dir"] == -1 and bull[i] >= 3)):
                     why = "燈號反轉，平倉"; px = c[i]; done = True
                 elif i - pos["bar"] >= MAX_BARS:
                     why = "時間到，平倉"; px = c[i]; done = True
@@ -157,7 +163,9 @@ def run(m15, h4):
                 pos = None
         # 新進場
         if pos is None and not done and d != 0:
-            blocked = hd != d
+            hour_tw = datetime.fromtimestamp(close_t / 1000, TW).hour
+            hot = (R[i] >= RSI_HI) if d == 1 else (R[i] <= RSI_LO)
+            blocked = hd != d or hot or hour_tw in SKIP_HOURS
             tol = vw[i] * NEAR_PCT / 100
             if not blocked:
                 setup = (c[i] > vw[i] and l[i] <= vw[i] + tol and c[i] >= o[i]) if d == 1 else \
@@ -194,7 +202,7 @@ def text(sym, ev):
         dot = "🟢" if d == 1 else "🔴"
         side = "做多" if d == 1 else "做空"
         return (f"{dot} 下單｜{sym} {side}",
-                f"進場 {fp(px)}\n止損 {fp(info['sl'])}\n止盈 {fp(info['tp'])}\n數量 {info['qty']:.2f} 顆｜{tm}", "urgent")
+                f"進場 {fp(px)}（限價＋只做Maker）\n止損 {fp(info['sl'])}\n止盈 {fp(info['tp'])}\n數量 {info['qty']:.2f} 顆｜{tm}", "urgent")
     if kind == "be":
         return (f"🟡 改止損｜{sym}", f"止損改成 {fp(px)}（進場價）｜{tm}", "high")
     if kind == "exit":
@@ -205,7 +213,7 @@ def text(sym, ev):
             return (f"❌ 已止損｜{sym} {u:+.1f}U", f"BingX 自動平倉，不用動｜{tm}", "low")
         if why == "保本出場":
             return (f"⚪ 保本出場｜{sym} {u:+.1f}U", f"BingX 自動平倉，不用動｜{tm}", "low")
-        reason = "燈號反轉" if "燈號" in why else "滿 2 小時"
+        reason = "燈號反轉" if "燈號" in why else "滿 8 小時"
         return (f"🟠 平倉｜{sym}", f"{reason}，現在按平倉（約 {u:+.1f}U）｜{tm}", "high")
     dot = "🟢" if d == 1 else "🔴"
     return (f"🔔 準備｜{sym} {'做多' if d == 1 else '做空'}", f"4 燈全亮，等回到藍線 {fp(info['vw'])}｜{tm}", "low")
@@ -284,9 +292,7 @@ def main():
 
 if __name__ == "__main__":
     if len(sys.argv) > 1 and sys.argv[1] == "test":
-        push("🟢 下單｜測試 做多", "進場 100.00\n止損 98.00\n止盈 103.00\n數量 1.00 顆｜測試", "urgent")
-        push("🟡 改止損｜測試", "止損改成 100.00（進場價）｜測試", "high")
-        push("🟠 平倉｜測試", "燈號反轉，現在按平倉（約 +0.5U）｜測試", "high")
+        push("🟢 下單｜測試 做多", "進場 100.00（限價＋只做Maker）\n止損 96.00\n止盈 104.00\n數量 0.50 顆｜測試", "urgent")
         push("✅ 已止盈｜測試 +3.0U", "BingX 自動平倉，不用動｜測試", "low")
     else:
         main()
