@@ -182,19 +182,34 @@ def run(m15, h4):
 def fp(x):
     return f"{x:,.4f}" if x < 10 else f"{x:,.2f}"
 
+# 一眼看懂的格式：開頭的色塊＋兩個字就知道要做什麼
+#   🟢 下單（做多）  🔴 下單（做空）  ← 要動作
+#   🟡 改止損                      ← 要動作
+#   🟠 平倉                        ← 要動作
+#   ✅ 已止盈   ❌ 已止損   ⚪ 保本出場  ← BingX 自動，不用動
 def text(sym, ev):
     t, kind, d, px, info = ev
-    tm = datetime.fromtimestamp(t / 1000, TW).strftime("%m/%d %H:%M")
-    side = "做多 📈" if d == 1 else "做空 📉"
+    tm = datetime.fromtimestamp(t / 1000, TW).strftime("%H:%M")
     if kind == "entry":
-        return (f"🤖 {sym}｜{fp(px)}｜{side}｜{tm}",
-                f"止損 {fp(info['sl'])}｜止盈 {fp(info['tp'])}｜{info['qty']:.2f} 顆\n到 {fp(info['bep'])} 時止損移到進場價", "high")
+        dot = "🟢" if d == 1 else "🔴"
+        side = "做多" if d == 1 else "做空"
+        return (f"{dot} 下單｜{sym} {side}",
+                f"進場 {fp(px)}\n止損 {fp(info['sl'])}\n止盈 {fp(info['tp'])}\n數量 {info['qty']:.2f} 顆｜{tm}", "urgent")
     if kind == "be":
-        return (f"🤖 {sym}｜{fp(px)}｜🛡 止損移到進場價｜{tm}", f"把 BingX 的止損改成 {fp(px)}", "default")
+        return (f"🟡 改止損｜{sym}", f"止損改成 {fp(px)}（進場價）｜{tm}", "high")
     if kind == "exit":
-        return (f"🤖 {sym}｜{fp(px)}｜🏁 {info['why']}｜{tm}", f"這張約 {info['u']:+.2f} U（已扣手續費）", "default")
-    return (f"🔔 {sym}｜{fp(px)}｜準備{'做多' if d == 1 else '做空'}｜{tm}",
-            f"4 燈全亮，等回到藍線 {fp(info['vw'])} 出現 ✅ 再下", "low")
+        why, u = info["why"], info["u"]
+        if why.startswith("止盈"):
+            return (f"✅ 已止盈｜{sym} {u:+.1f}U", f"BingX 自動平倉，不用動｜{tm}", "low")
+        if why == "止損":
+            return (f"❌ 已止損｜{sym} {u:+.1f}U", f"BingX 自動平倉，不用動｜{tm}", "low")
+        if why == "保本出場":
+            return (f"⚪ 保本出場｜{sym} {u:+.1f}U", f"BingX 自動平倉，不用動｜{tm}", "low")
+        reason = "燈號反轉" if "燈號" in why else "滿 2 小時"
+        return (f"🟠 平倉｜{sym}", f"{reason}，現在按平倉（約 {u:+.1f}U）｜{tm}", "high")
+    dot = "🟢" if d == 1 else "🔴"
+    return (f"🔔 準備｜{sym} {'做多' if d == 1 else '做空'}", f"4 燈全亮，等回到藍線 {fp(info['vw'])}｜{tm}", "low")
+
 
 def push(title, body, prio):
     sent = False
@@ -217,6 +232,8 @@ def push(title, body, prio):
         print("[沒有設定 NTFY_TOPIC 或 GMAIL，只印出來]", title, body)
 
 
+STALE_MS = 20 * 60 * 1000   # 超過 20 分鐘的進場訊號就不發（已經跑掉了）
+
 def main():
     state = {}
     if os.path.exists(STATE_FILE):
@@ -227,25 +244,49 @@ def main():
         m15, h4, src = get_bars(sym)
         if not m15 or not h4 or len(m15) < 300:
             print(sym, "抓不到資料"); continue
-        # 只用已經收完的 K 棒
         m15 = [r for r in m15 if r[0] + 15 * 60 * 1000 <= now]
         h4 = [r for r in h4 if r[0] + 4 * 3600 * 1000 <= now]
         evs = run(m15, h4)
-        last = state.get(sym, now - 45 * 60 * 1000)   # 第一次跑：只看最近 45 分鐘
-        new = [e for e in evs if e[0] > last and (SEND_PREP or e[1] != "prep")]
-        print(sym, src, "bars", len(m15), "events", len(evs), "new", len(new))
+        before = json.dumps(state.get(sym))
+        st = state.get(sym)
+        if not isinstance(st, dict):                      # 舊格式相容
+            st = {"last": st or now - 45 * 60 * 1000, "live": None}
+        else:
+            st = dict(st)
+        new = [e for e in evs if e[0] > st["last"]]
+        sent = 0
         for e in new:
+            kind = e[1]
+            if kind == "entry":
+                if now - e[0] > STALE_MS:
+                    st["live"] = None; continue           # 太晚了，不發，也不追後續
+                st["live"] = e[0]
+            elif kind in ("be", "exit"):
+                if not st.get("live"):
+                    continue                              # 這張的進場沒有準時通知 → 後續也不發
+                if kind == "exit":
+                    st["live"] = None
+            elif kind == "prep":
+                if not SEND_PREP or now - e[0] > STALE_MS:
+                    continue
             title, body, prio = text(sym, e)
-            push(title, body, prio); print("  →", title, "|", body.replace("\n", " / "))
+            push(title, body, prio); sent += 1
+            print("  →", title, "|", body.replace("\n", " / "))
+        print(sym, src, "bars", len(m15), "events", len(evs), "new", len(new), "sent", sent)
         if evs:
             newest = max(e[0] for e in evs)
-            if newest > state.get(sym, 0):
-                state[sym] = max(newest, last); changed = True
+            if newest > st["last"]:
+                st["last"] = newest
+        if json.dumps(st) != before:
+            state[sym] = st; changed = True
     if changed:
         json.dump(state, open(STATE_FILE, "w"), indent=1)
 
 if __name__ == "__main__":
     if len(sys.argv) > 1 and sys.argv[1] == "test":
-        push("🤖 測試｜小助手通知機器人｜已連線", "收到這則就代表設定成功了 🎉", "default")
+        push("🟢 下單｜測試 做多", "進場 100.00\n止損 98.00\n止盈 103.00\n數量 1.00 顆｜測試", "urgent")
+        push("🟡 改止損｜測試", "止損改成 100.00（進場價）｜測試", "high")
+        push("🟠 平倉｜測試", "燈號反轉，現在按平倉（約 +0.5U）｜測試", "high")
+        push("✅ 已止盈｜測試 +3.0U", "BingX 自動平倉，不用動｜測試", "low")
     else:
         main()
