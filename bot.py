@@ -3,7 +3,7 @@
 抓 15 分 K 和 4 小時 K → 照小助手規則重跑 → 有新的訊號就推播到 ntfy。
 
 專屬版規則（12 幣 8 個月回測：勝率 56%、含手續費約 +233U）：
-  進場：4 燈全亮 + 4 小時同向 + 碰 VWAP 收回 + RSI 沒過熱（多 <70、空 >30）+ 不在晚上 20–24 點
+  進場：4 燈全亮 +（4 小時大方向：預設不看）+ 碰 VWAP 收回 + RSI 沒過熱（多 <70、空 >30）+ 不在晚上 20–24 點
   出場：止損至少 4 倍 ATR、止盈 1 倍、不保本、不看燈號反轉、不限時間（只等止盈或止損）
 """
 import json, os, sys, time, urllib.request, urllib.parse
@@ -21,6 +21,7 @@ TP_R, MIN_ATR, MAX_BARS, NEAR_PCT, FEE_PCT = 1.0, 4.0, 10**9, 0.05, 0.07   # MAX
 USE_BE, FLIP_EXIT = False, False        # 專屬版：不保本、不看燈號反轉
 RSI_HI, RSI_LO = 70, 30                  # RSI 沒過熱才進場
 SKIP_HOURS = range(20, 24)               # 台灣時間晚上 20–24 點不進場（美國數據時段）
+HTF_MODE = os.getenv("HTF_MODE", "off")  # 4 小時大方向：same＝要同向、notopp＝不反向就好、off＝不看
 MID_PCT, LOW_PCT = 0.6, 0.3
 STATE_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "state.json")
 TW = timezone(timedelta(hours=8))
@@ -165,7 +166,8 @@ def run(m15, h4):
         if pos is None and not done and d != 0:
             hour_tw = datetime.fromtimestamp(close_t / 1000, TW).hour
             hot = (R[i] >= RSI_HI) if d == 1 else (R[i] <= RSI_LO)
-            blocked = hd != d or hot or hour_tw in SKIP_HOURS
+            htf_block = (hd != d) if HTF_MODE == "same" else (hd == -d) if HTF_MODE == "notopp" else False
+            blocked = htf_block or hot or hour_tw in SKIP_HOURS
             tol = vw[i] * NEAR_PCT / 100
             if not blocked:
                 setup = (c[i] > vw[i] and l[i] <= vw[i] + tol and c[i] >= o[i]) if d == 1 else \
@@ -174,7 +176,8 @@ def run(m15, h4):
                     risk = max(c[i] - (l[i] - A[i] * .25), A[i] * MIN_ATR) if d == 1 else max((h[i] + A[i] * .25) - c[i], A[i] * MIN_ATR)
                     ru = RISK_U  # 4 燈全亮 + 大方向同向 = 信心高 = 滿注
                     pos = {"dir": d, "ent": c[i], "risk": risk, "sl": c[i] - d * risk, "tp": c[i] + d * risk * TP_R,
-                           "bep": c[i] + d * risk, "ru": ru, "qty": ru / (risk + c[i] * FEE_PCT / 100), "bar": i, "be": False}
+                           "bep": c[i] + d * risk, "ru": ru, "qty": ru / (risk + c[i] * FEE_PCT / 100), "bar": i, "be": False,
+                           "conf": 2 if hd == d else (0 if hd == -d else 1)}
                     events.append((close_t, "entry", d, c[i], dict(pos)))
         # 4 燈全亮（大方向同向）剛出現
         fl, fs = bull[i] == 4 and hd == 1, bear[i] == 4 and hd == -1
@@ -201,8 +204,10 @@ def text(sym, ev):
     if kind == "entry":
         dot = "🟢" if d == 1 else "🔴"
         side = "做多" if d == 1 else "做空"
-        return (f"{dot} 下單｜{sym} {side}",
-                f"進場 {fp(px)}（限價＋只做Maker）\n止損 {fp(info['sl'])}\n止盈 {fp(info['tp'])}\n數量 {info['qty']:.2f} 顆｜{tm}", "urgent")
+        ci = info.get("conf", 2)
+        conf = ["🙂低（4h 反向）", "👍中（4h 不明）", "🔥高（4h 同向）"][ci]
+        return (f"{dot} 下單｜{sym} {side}｜{['🙂低', '👍中', '🔥高'][ci]}",
+                f"信心 {conf}\n進場 {fp(px)}（限價＋只做Maker）\n止損 {fp(info['sl'])}\n止盈 {fp(info['tp'])}\n數量 {info['qty']:.2f} 顆｜{tm}", "urgent")
     if kind == "be":
         return (f"🟡 改止損｜{sym}", f"止損改成 {fp(px)}（進場價）｜{tm}", "high")
     if kind == "exit":
@@ -292,7 +297,7 @@ def main():
 
 if __name__ == "__main__":
     if len(sys.argv) > 1 and sys.argv[1] == "test":
-        push("🟢 下單｜測試 做多", "進場 100.00（限價＋只做Maker）\n止損 96.00\n止盈 104.00\n數量 0.50 顆｜測試", "urgent")
+        push("🟢 下單｜測試 做多｜🔥高", "信心 🔥高（4h 同向）\n進場 100.00（限價＋只做Maker）\n止損 96.00\n止盈 104.00\n數量 0.50 顆｜測試", "urgent")
         push("✅ 已止盈｜測試 +3.0U", "BingX 自動平倉，不用動｜測試", "low")
     else:
         main()
