@@ -3,7 +3,7 @@
 抓 15 分 K 和 4 小時 K → 照小助手規則重跑 → 有新的訊號就推播到 ntfy。
 
 專屬版規則（12 幣 8 個月回測：勝率 56%、含手續費約 +233U）：
-  進場：4 燈全亮 +（4 小時大方向：預設不看）+ 碰 VWAP 收回 + RSI 沒過熱（多 <70、空 >30）+ 不在晚上 20–24 點
+  進場：4 燈全亮 +（4 小時大方向：預設不看）+ 碰 VWAP 收回 + RSI 沒過熱（多 <70、空 >30）（預設不限時間）
   出場：止損至少 4 倍 ATR、止盈 1 倍、不保本、不看燈號反轉、不限時間（只等止盈或止損）
 """
 import json, os, sys, time, urllib.request, urllib.parse
@@ -21,11 +21,18 @@ SEND_EXIT = os.getenv("SEND_EXIT", "0") == "1"   # 設成 1：也通知已止盈
 TP_R, MIN_ATR, MAX_BARS, NEAR_PCT, FEE_PCT = 1.0, 4.0, 10**9, 0.05, 0.07   # MAX_BARS 超大＝不做時間平倉
 USE_BE, FLIP_EXIT = False, False        # 專屬版：不保本、不看燈號反轉
 RSI_HI, RSI_LO = 70, 30                  # RSI 沒過熱才進場
-SKIP_HOURS = range(20, 24)               # 台灣時間晚上 20–24 點不進場（美國數據時段）
+SKIP_HOURS = range(20, 24) if os.getenv("SKIP_NIGHT", "0") == "1" else range(0)   # 預設不限時間；設 SKIP_NIGHT=1 就避開晚上 20–24 點
 HTF_MODE = os.getenv("HTF_MODE", "off")      # 4 小時大方向：same＝要同向、notopp＝不反向就好、off＝不看
 COOLDOWN = int(os.getenv("COOLDOWN", "4"))   # 同幣同方向：4 根 15 分 K（1 小時）內只發一次
 BETTER_ATR = float(os.getenv("BETTER_ATR", "0"))    # 0＝關閉。設 0.5：1 小時內價格好 0.5 倍 ATR 以上就發「🔁 改價」
 MID_PCT, LOW_PCT = 0.6, 0.3
+NAMES = {"NCSISP5002USD": "SP500", "NCSINASDAQ1002USD": "NASDAQ100", "NCSIDOWJONES2USD": "道瓊",
+         "NCSIRUSSELL20002USD": "羅素2000", "NCSINIKKEI2252USD": "日經225",
+         "NCCOGOLD2USD": "黃金", "NCCOXAG2USD": "白銀", "NCCO1OILWTI2USD": "原油WTI", "NCCO1OILBRENT2USD": "布蘭特原油",
+         "NCCO7241NATGAS2USD": "天然氣", "NCCO724COPPER2USD": "銅",
+         "NCSKNVDA2USD": "NVDA", "NCSKTSLA2USD": "TSLA", "NCSKAAPL2USD": "AAPL", "NCSKMSFT2USD": "MSFT",
+         "NCSKMETA2USD": "META", "NCSKAMZN2USD": "AMZN", "NCSKGOOGL2USD": "GOOGL", "NCSKCOIN2USD": "COIN",
+         "NCSKMSTR2USD": "MSTR", "NCSKAMD2USD": "AMD", "NCSKPLTR2USD": "PLTR"}   # BingX 傳統市場合約的代號 → 通知上顯示的名字
 STATE_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "state.json")
 TW = timezone(timedelta(hours=8))
 UA = {"User-Agent": "xiaozhushou-bot/1.0"}
@@ -297,7 +304,7 @@ def main():
             elif kind == "prep":
                 if not SEND_PREP or now - e[0] > STALE_MS:
                     continue
-            title, body, prio = text(sym, e)
+            title, body, prio = text(NAMES.get(sym, sym), e)
             push(title, body, prio); sent += 1
             print("  →", title, "|", body.replace("\n", " / "))
         st["live"] = live[-50:]
