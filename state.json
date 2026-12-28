@@ -82,5 +82,73 @@
  "KAS": {
   "last": 1798437319409,
   "live": []
+ },
+ "NCSISP5002USD": {
+  "last": 1798443000000,
+  "live": []
+ },
+ "NCSINASDAQ1002USD": {
+  "last": 1798443000000,
+  "live": []
+ },
+ "NCSIDOWJONES2USD": {
+  "last": 1798442100000,
+  "live": []
+ },
+ "NCCOGOLD2USD": {
+  "last": 1798441219258,
+  "live": []
+ },
+ "NCCOXAG2USD": {
+  "last": 1798443900000,
+  "live": []
+ },
+ "NCCO1OILWTI2USD": {
+  "last": 1798441219258,
+  "live": []
+ },
+ "NCSKNVDA2USD": {
+  "last": 1798441219258,
+  "live": []
+ },
+ "NCSKTSLA2USD": {
+  "last": 1798443000000,
+  "live": []
+ },
+ "NCSKAAPL2USD": {
+  "last": 1798441219258,
+  "live": []
+ },
+ "NCSKMSFT2USD": {
+  "last": 1798443000000,
+  "live": []
+ },
+ "NCSKMETA2USD": {
+  "last": 1798443000000,
+  "live": []
+ },
+ "NCSKAMZN2USD": {
+  "last": 1798443900000,
+  "live": []
+ },
+ "NCSKGOOGL2USD": {
+  "last": 1798443000000,
+  "live": []
+ },
+ "NCSKCOIN2USD": {
+  "last": 1798442100000,
+  "live": []
+ },
+ "NCSKMSTR2USD": {
+  "last": 1798443000000,
+  "live": []
+ },
+ "NCSKAMD2USD": {
+  "last": 1798441219258,
+  "live": []
+ },
+ "NCSKPLTR2USD": {
+  "last": 1798442100000,
+  "live": []
  }
 }
