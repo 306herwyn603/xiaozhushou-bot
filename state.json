@@ -97,8 +97,10 @@
   "live": []
  },
  "NCSIDOWJONES2USD": {
-  "last": 1798442100000,
-  "live": []
+  "last": 1798449300000,
+  "live": [
+   1798449300000
+  ]
  },
  "NCCOGOLD2USD": {
   "last": 1798441219258,
