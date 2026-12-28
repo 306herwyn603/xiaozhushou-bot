@@ -17,11 +17,14 @@ GMAIL_PASS = os.getenv("GMAIL_APP_PASSWORD", "").replace(" ", "")  # Gmail「應
 MAIL_TO    = os.getenv("MAIL_TO", "")            # 收件地址，不填就寄給自己
 RISK_U    = float(os.getenv("RISK_U", "2"))      # 每張最多賠幾 U
 SEND_PREP = os.getenv("SEND_PREP", "0") == "1"   # 設成 1：4 燈全亮時也先通知「準備」
+SEND_EXIT = os.getenv("SEND_EXIT", "0") == "1"   # 設成 1：也通知已止盈／已止損（預設不發，只發進場）
 TP_R, MIN_ATR, MAX_BARS, NEAR_PCT, FEE_PCT = 1.0, 4.0, 10**9, 0.05, 0.07   # MAX_BARS 超大＝不做時間平倉
 USE_BE, FLIP_EXIT = False, False        # 專屬版：不保本、不看燈號反轉
 RSI_HI, RSI_LO = 70, 30                  # RSI 沒過熱才進場
 SKIP_HOURS = range(20, 24)               # 台灣時間晚上 20–24 點不進場（美國數據時段）
-HTF_MODE = os.getenv("HTF_MODE", "off")  # 4 小時大方向：same＝要同向、notopp＝不反向就好、off＝不看
+HTF_MODE = os.getenv("HTF_MODE", "off")      # 4 小時大方向：same＝要同向、notopp＝不反向就好、off＝不看
+COOLDOWN = int(os.getenv("COOLDOWN", "4"))   # 同幣同方向：4 根 15 分 K（1 小時）內只發一次
+BETTER_ATR = float(os.getenv("BETTER_ATR", "0"))    # 0＝關閉。設 0.5：1 小時內價格好 0.5 倍 ATR 以上就發「🔁 改價」
 MID_PCT, LOW_PCT = 0.6, 0.3
 STATE_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "state.json")
 TW = timezone(timedelta(hours=8))
@@ -134,7 +137,7 @@ def run(m15, h4):
         vw.append(spv / sv if sv else c[i])
 
     events = []
-    j = -1; pos = None
+    j = -1; open_pos = []; last_in = {1: -10**9, -1: -10**9}; last_px = {1: 0.0, -1: 0.0}
     prev_full = (False, False)
     for i in range(200, n):
         close_t = t[i] + 15 * 60 * 1000
@@ -142,28 +145,33 @@ def run(m15, h4):
             j += 1
         hd = 0 if j < 0 else (1 if hb[j] >= 3 else -1 if hr[j] >= 3 else 0)
         d = 1 if bull[i] >= 4 else -1 if bear[i] >= 4 else 0
-        done = False
-        # 管理持倉
-        if pos and i > pos["bar"]:
-            if (l[i] <= pos["sl"]) if pos["dir"] == 1 else (h[i] >= pos["sl"]):
-                why = "保本出場" if pos["be"] else "止損"; px = pos["sl"]; done = True
-            elif (h[i] >= pos["tp"]) if pos["dir"] == 1 else (l[i] <= pos["tp"]):
-                why = "止盈 🎉"; px = pos["tp"]; done = True
-            else:
-                if USE_BE and not pos["be"] and ((h[i] >= pos["bep"]) if pos["dir"] == 1 else (l[i] <= pos["bep"])):
-                    pos["be"] = True; pos["sl"] = pos["ent"]
-                    events.append((close_t, "be", pos["dir"], pos["ent"], pos))
-                if FLIP_EXIT and ((pos["dir"] == 1 and bear[i] >= 3) or (pos["dir"] == -1 and bull[i] >= 3)):
-                    why = "燈號反轉，平倉"; px = c[i]; done = True
-                elif i - pos["bar"] >= MAX_BARS:
-                    why = "時間到，平倉"; px = c[i]; done = True
+        # 管理每一張還沒結束的單（同一個幣可以同時有好幾張）
+        still = []
+        for pos in open_pos:
+            done = False
+            if i > pos["bar"]:
+                if (l[i] <= pos["sl"]) if pos["dir"] == 1 else (h[i] >= pos["sl"]):
+                    why = "保本出場" if pos["be"] else "止損"; px = pos["sl"]; done = True
+                elif (h[i] >= pos["tp"]) if pos["dir"] == 1 else (l[i] <= pos["tp"]):
+                    why = "止盈 🎉"; px = pos["tp"]; done = True
+                else:
+                    if USE_BE and not pos["be"] and ((h[i] >= pos["bep"]) if pos["dir"] == 1 else (l[i] <= pos["bep"])):
+                        pos["be"] = True; pos["sl"] = pos["ent"]
+                        events.append((close_t, "be", pos["dir"], pos["ent"], dict(pos)))
+                    if FLIP_EXIT and ((pos["dir"] == 1 and bear[i] >= 3) or (pos["dir"] == -1 and bull[i] >= 3)):
+                        why = "燈號反轉，平倉"; px = c[i]; done = True
+                    elif i - pos["bar"] >= MAX_BARS:
+                        why = "時間到，平倉"; px = c[i]; done = True
             if done:
                 r = (px - pos["ent"]) * pos["dir"] / pos["risk"]
                 u = r * pos["ru"] - pos["qty"] * pos["ent"] * FEE_PCT / 100
-                events.append((close_t, "exit", pos["dir"], px, {"why": why, "u": u}))
-                pos = None
-        # 新進場
-        if pos is None and not done and d != 0:
+                events.append((close_t, "exit", pos["dir"], px, {"why": why, "u": u, "id": pos["id"]}))
+            else:
+                still.append(pos)
+        open_pos = still
+        # 新進場：不管前面的單結束了沒，每個新訊號都發（同方向 COOLDOWN 根 K 內只發一次）
+        better = BETTER_ATR > 0 and d != 0 and i - last_in[d] <= COOLDOWN and (last_px[d] - c[i]) * d >= BETTER_ATR * A[i]
+        if d != 0 and (i - last_in[d] > COOLDOWN or better):
             hour_tw = datetime.fromtimestamp(close_t / 1000, TW).hour
             hot = (R[i] >= RSI_HI) if d == 1 else (R[i] <= RSI_LO)
             htf_block = (hd != d) if HTF_MODE == "same" else (hd == -d) if HTF_MODE == "notopp" else False
@@ -174,18 +182,18 @@ def run(m15, h4):
                         (c[i] < vw[i] and h[i] >= vw[i] - tol and c[i] <= o[i])
                 if setup:
                     risk = max(c[i] - (l[i] - A[i] * .25), A[i] * MIN_ATR) if d == 1 else max((h[i] + A[i] * .25) - c[i], A[i] * MIN_ATR)
-                    ru = RISK_U  # 4 燈全亮 + 大方向同向 = 信心高 = 滿注
+                    ru = RISK_U
                     pos = {"dir": d, "ent": c[i], "risk": risk, "sl": c[i] - d * risk, "tp": c[i] + d * risk * TP_R,
                            "bep": c[i] + d * risk, "ru": ru, "qty": ru / (risk + c[i] * FEE_PCT / 100), "bar": i, "be": False,
-                           "conf": 2 if hd == d else (0 if hd == -d else 1)}
+                           "conf": 2 if hd == d else (0 if hd == -d else 1), "id": close_t, "better": bool(better)}
+                    open_pos.append(pos); last_in[d] = i; last_px[d] = c[i]
                     events.append((close_t, "entry", d, c[i], dict(pos)))
         # 4 燈全亮（大方向同向）剛出現
         fl, fs = bull[i] == 4 and hd == 1, bear[i] == 4 and hd == -1
-        if pos is None and not done:
-            if fl and not prev_full[0]:
-                events.append((close_t, "prep", 1, c[i], {"vw": vw[i]}))
-            if fs and not prev_full[1]:
-                events.append((close_t, "prep", -1, c[i], {"vw": vw[i]}))
+        if fl and not prev_full[0]:
+            events.append((close_t, "prep", 1, c[i], {"vw": vw[i]}))
+        if fs and not prev_full[1]:
+            events.append((close_t, "prep", -1, c[i], {"vw": vw[i]}))
         prev_full = (fl, fs)
     return events
 
@@ -206,8 +214,10 @@ def text(sym, ev):
         side = "做多" if d == 1 else "做空"
         ci = info.get("conf", 2)
         conf = ["🙂低（4h 反向）", "👍中（4h 不明）", "🔥高（4h 同向）"][ci]
-        return (f"{dot} 下單｜{sym} {side}｜{['🙂低', '👍中', '🔥高'][ci]}",
-                f"信心 {conf}\n進場 {fp(px)}（限價＋只做Maker）\n止損 {fp(info['sl'])}\n止盈 {fp(info['tp'])}\n數量 {info['qty']:.2f} 顆｜{tm}", "urgent")
+        head = "🔁 改價" if info.get("better") else f"{dot} 下單"
+        note = "比上一張更好的進場價：還沒成交就改成這個價，已成交就自己決定要不要加\n" if info.get("better") else ""
+        return (f"{head}｜{sym} {side}｜{['🙂低', '👍中', '🔥高'][ci]}",
+                f"{note}信心 {conf}\n進場 {fp(px)}（限價＋只做Maker）\n止損 {fp(info['sl'])}\n止盈 {fp(info['tp'])}\n數量 {info['qty']:.2f} 顆｜{tm}", "urgent")
     if kind == "be":
         return (f"🟡 改止損｜{sym}", f"止損改成 {fp(px)}（進場價）｜{tm}", "high")
     if kind == "exit":
@@ -263,28 +273,34 @@ def main():
         before = json.dumps(state.get(sym))
         st = state.get(sym)
         if not isinstance(st, dict):                      # 舊格式相容
-            st = {"last": st or now - 45 * 60 * 1000, "live": None}
+            st = {"last": st or now - 45 * 60 * 1000, "live": []}
         else:
             st = dict(st)
         new = [e for e in evs if e[0] > st["last"]]
+        live = st.get("live")
+        live = list(live) if isinstance(live, list) else []          # 還在追蹤、而且有準時通知的單（用進場時間當編號）
         sent = 0
         for e in new:
             kind = e[1]
             if kind == "entry":
                 if now - e[0] > STALE_MS:
-                    st["live"] = None; continue           # 太晚了，不發，也不追後續
-                st["live"] = e[0]
+                    continue                              # 太晚了，不發，也不追後續
+                live.append(e[4]["id"])
             elif kind in ("be", "exit"):
-                if not st.get("live"):
+                eid = e[4].get("id")
+                if eid not in live:
                     continue                              # 這張的進場沒有準時通知 → 後續也不發
                 if kind == "exit":
-                    st["live"] = None
+                    live.remove(eid)
+                if not SEND_EXIT:
+                    continue                              # 只要進場通知，出場自己看
             elif kind == "prep":
                 if not SEND_PREP or now - e[0] > STALE_MS:
                     continue
             title, body, prio = text(sym, e)
             push(title, body, prio); sent += 1
             print("  →", title, "|", body.replace("\n", " / "))
+        st["live"] = live[-50:]
         print(sym, src, "bars", len(m15), "events", len(evs), "new", len(new), "sent", sent)
         if evs:
             newest = max(e[0] for e in evs)
@@ -298,6 +314,5 @@ def main():
 if __name__ == "__main__":
     if len(sys.argv) > 1 and sys.argv[1] == "test":
         push("🟢 下單｜測試 做多｜🔥高", "信心 🔥高（4h 同向）\n進場 100.00（限價＋只做Maker）\n止損 96.00\n止盈 104.00\n數量 0.50 顆｜測試", "urgent")
-        push("✅ 已止盈｜測試 +3.0U", "BingX 自動平倉，不用動｜測試", "low")
     else:
         main()
