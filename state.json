@@ -1,6 +1,6 @@
 {
  "ETH": {
-  "last": 1798442100000,
+  "last": 1798444800000,
   "live": []
  },
  "SOL": {
@@ -56,7 +56,7 @@
   "live": []
  },
  "GALA": {
-  "last": 1798437319409,
+  "last": 1798444800000,
   "live": []
  },
  "APT": {
@@ -84,11 +84,11 @@
   "live": []
  },
  "NCSISP5002USD": {
-  "last": 1798443000000,
+  "last": 1798444800000,
   "live": []
  },
  "NCSINASDAQ1002USD": {
-  "last": 1798443000000,
+  "last": 1798444800000,
   "live": []
  },
  "NCSIDOWJONES2USD": {
@@ -108,7 +108,7 @@
   "live": []
  },
  "NCSKNVDA2USD": {
-  "last": 1798441219258,
+  "last": 1798444800000,
   "live": []
  },
  "NCSKTSLA2USD": {
@@ -116,11 +116,11 @@
   "live": []
  },
  "NCSKAAPL2USD": {
-  "last": 1798441219258,
+  "last": 1798444800000,
   "live": []
  },
  "NCSKMSFT2USD": {
-  "last": 1798443000000,
+  "last": 1798444800000,
   "live": []
  },
  "NCSKMETA2USD": {
@@ -128,11 +128,11 @@
   "live": []
  },
  "NCSKAMZN2USD": {
-  "last": 1798443900000,
+  "last": 1798444800000,
   "live": []
  },
  "NCSKGOOGL2USD": {
-  "last": 1798443000000,
+  "last": 1798444800000,
   "live": []
  },
  "NCSKCOIN2USD": {
@@ -144,11 +144,11 @@
   "live": []
  },
  "NCSKAMD2USD": {
-  "last": 1798441219258,
+  "last": 1798444800000,
   "live": []
  },
  "NCSKPLTR2USD": {
-  "last": 1798442100000,
+  "last": 1798444800000,
   "live": []
  }
 }
